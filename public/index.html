@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SupplierCheck UK: live call dashboard</title>
+<style>
+  :root { --bg:#0f172a; --card:#1e293b; --ink:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --good:#22c55e; --warn:#f59e0b; --bad:#ef4444; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:16px 24px; display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #334155; }
+  header h1 { font-size:20px; margin:0; }
+  header .meta { color:var(--muted); font-size:14px; }
+  main { display:grid; grid-template-columns: 1.1fr 1fr 1fr; gap:16px; padding:16px 24px; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  section { background:var(--card); border-radius:12px; padding:16px; min-height:420px; }
+  h2 { font-size:15px; margin:0 0 12px; color:var(--accent); text-transform:uppercase; letter-spacing:.06em; }
+  .msg { margin:8px 0; padding:8px 12px; border-radius:10px; max-width:92%; line-height:1.35; }
+  .caller { background:#334155; }
+  .agent { background:#0c4a6e; margin-left:auto; }
+  .sys { color:var(--muted); font-size:13px; font-style:italic; }
+  .verdict { font-size:28px; font-weight:700; margin:4px 0 8px; text-transform:capitalize; }
+  .low { color:var(--good);} .caution { color:var(--warn);} .high, .donot { color:var(--bad);}
+  ul { padding-left:18px; margin:6px 0; } li { margin:4px 0; }
+  .muted { color:var(--muted); }
+  .sim input { width:100%; padding:10px; border-radius:8px; border:1px solid #475569; background:#0b1220; color:var(--ink); font-size:15px; }
+  .sim button { margin-top:8px; padding:8px 12px; border-radius:8px; border:0; background:var(--accent); color:#082f49; font-weight:600; cursor:pointer; }
+  .sim button.alt { background:#334155; color:var(--ink); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:999px; background:#334155; font-size:12px; margin-right:4px; }
+  #status { font-weight:600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>SupplierCheck UK <span class="muted">· Twilio ConversationRelay voice agent</span></h1>
+  <div class="meta">Brain: <span id="brain">…</span> · Register: <span id="register">…</span> · Simulator: <span id="status">disconnected</span></div>
+</header>
+<main>
+  <section>
+    <h2>Live transcript</h2>
+    <div id="transcript"><div class="sys">Waiting for a call. Dial the Twilio number, or use the simulator below.</div></div>
+    <div class="sim" style="margin-top:16px; border-top:1px solid #334155; padding-top:12px;">
+      <div class="muted" style="font-size:13px; margin-bottom:6px;">Browser simulator (same ConversationRelay messages as a real call; uses your browser's speech recognition if available)</div>
+      <input id="say" placeholder="Type what the caller says, e.g. Can you check Greggs Carpentry Limited?" autocomplete="off">
+      <div class="row">
+        <button id="send">Send as caller</button>
+        <button id="mic" class="alt">🎤 Speak</button>
+        <button id="barge" class="alt">Interrupt agent</button>
+        <button id="reset" class="alt">New call</button>
+      </div>
+    </div>
+  </section>
+  <section>
+    <h2>Supplier verdict</h2>
+    <div id="verdict" class="muted">No company checked yet.</div>
+  </section>
+  <section>
+    <h2>Tool calls and events</h2>
+    <div id="tools" class="muted">None yet.</div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+fetch("/health").then(r => r.json()).then(h => { $("brain").textContent = h.brain === "rules" ? "rules (no LLM key)" : h.brain; $("register").textContent = h.companiesHouse; });
+
+function addMsg(cls, text) {
+  const d = document.createElement("div");
+  d.className = "msg " + cls;
+  d.textContent = text;
+  $("transcript").appendChild(d);
+  d.scrollIntoView({ behavior: "smooth", block: "end" });
+}
+function addTool(text) {
+  if ($("tools").classList.contains("muted")) { $("tools").innerHTML = ""; $("tools").classList.remove("muted"); }
+  const d = document.createElement("div");
+  d.className = "sys";
+  d.textContent = new Date().toLocaleTimeString("en-GB") + " · " + text;
+  $("tools").prepend(d);
+}
+function showVerdict(a) {
+  const cls = a.verdict === "low risk" ? "low" : a.verdict === "caution" ? "caution" : a.verdict === "high risk" ? "high" : "donot";
+  const flags = a.flags.map(f => "<li>" + esc(f.text) + " <span class='pill'>" + esc(f.severity) + "</span></li>").join("");
+  const pos = a.positives.map(p => "<li>" + esc(p) + "</li>").join("");
+  const dirs = (a.officers && a.officers.active || []).map(o => esc(o.name) + " (" + esc(o.role) + ")").join(", ");
+  $("verdict").innerHTML =
+    "<div class='muted'>" + esc(a.company.name) + " · " + esc(a.company.number) + " · " + esc(a.company.status) + "</div>" +
+    "<div class='verdict " + cls + "'>" + esc(a.verdict) + " <span class='muted' style='font-size:16px'>score " + a.riskScore + "/100</span></div>" +
+    (flags ? "<b>Warning signs</b><ul>" + flags + "</ul>" : "") +
+    (pos ? "<b>Reassuring signs</b><ul>" + pos + "</ul>" : "") +
+    "<p><b>Directors/officers:</b> " + (dirs || "none listed") + "</p>" +
+    "<p><b>Charges:</b> " + (a.charges ? a.charges.registered + " registered, " + a.charges.outstanding + " outstanding" : "n/a") + "</p>" +
+    "<p><b>Gazette insolvency notices:</b> " + a.gazette.insolvencyNotices + "</p>" +
+    "<p class='muted' style='font-size:12px'>" + esc(a.disclaimer) + "</p>";
+}
+function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+let agentBuffer = "";
+const ev = new EventSource("/events");
+ev.onmessage = (m) => {
+  const e = JSON.parse(m.data);
+  if (e.type === "caller") { flushAgent(); addMsg("caller", "Caller: " + e.text); }
+  else if (e.type === "agent") { /* shown via chunks */ }
+  else if (e.type === "assessment") showVerdict(e.assessment);
+  else if (e.type === "tool" && e.ms !== 0) addTool(e.name + "(" + JSON.stringify(e.args) + ") " + e.ms + " ms");
+  else if (e.type === "interrupt") { flushAgent(); addTool("Caller interrupted. Agent kept only what was heard: “" + (e.heard || "") + "”"); }
+  else if (e.type === "setup" || e.type === "call") addTool("Call started (" + (e.channel || e.direction) + ")");
+  else if (e.type === "closed" || e.type === "call-ended") { flushAgent(); addTool("Call ended"); }
+  else if (e.type === "error") addTool("Error: " + e.message);
+};
+function flushAgent() { if (agentBuffer) { addMsg("agent", "SupplierCheck: " + agentBuffer.trim()); agentBuffer = ""; } }
+
+// ---- simulator speaking ConversationRelay protocol ----
+let ws;
+function connect() {
+  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/sim");
+  ws.onopen = () => { $("status").textContent = "connected"; ws.send(JSON.stringify({ type: "setup", callSid: "SIM" + Date.now() })); };
+  ws.onclose = () => { $("status").textContent = "disconnected"; setTimeout(connect, 1500); };
+  ws.onmessage = (m) => {
+    const msg = JSON.parse(m.data);
+    if (msg.type === "text") {
+      agentBuffer += msg.token;
+      if (msg.last) { flushAgent(); speakAloud(lastAgent); }
+    }
+  };
+}
+let lastAgent = "";
+const origFlush = flushAgent;
+flushAgent = function () { if (agentBuffer) lastAgent = agentBuffer.trim(); origFlush(); };
+function speakAloud(text) {
+  if (!text || !window.speechSynthesis || !$("mic").dataset.spoken) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = "en-GB";
+  speechSynthesis.speak(u);
+}
+connect();
+function sendCaller(text) {
+  if (!text.trim() || !ws || ws.readyState !== 1) return;
+  flushAgent();
+  ws.send(JSON.stringify({ type: "prompt", voicePrompt: text.trim(), lang: "en-GB", last: true }));
+}
+$("send").onclick = () => { sendCaller($("say").value); $("say").value = ""; };
+$("say").addEventListener("keydown", (e) => { if (e.key === "Enter") $("send").click(); });
+$("barge").onclick = () => { speechSynthesis && speechSynthesis.cancel(); ws.send(JSON.stringify({ type: "interrupt", utteranceUntilInterrupt: agentBuffer.trim().split(" ").slice(0, 4).join(" "), durationUntilInterruptMs: 900 })); agentBuffer = ""; };
+$("reset").onclick = () => { ws.close(); $("transcript").innerHTML = ""; };
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+$("mic").onclick = () => {
+  if (!SR) { alert("Speech recognition isn't available in this browser. Type instead."); return; }
+  $("mic").dataset.spoken = "1";
+  const r = new SR(); r.lang = "en-GB"; r.interimResults = false;
+  r.onresult = (e) => sendCaller(e.results[0][0].transcript);
+  r.start();
+};
+<\/script>
+</body>
+</html>
