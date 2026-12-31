@@ -89,7 +89,7 @@ Twilio ConversationRelay, Twilio Programmable Voice, Node.js, Express, ws, Googl
 
 ## Try it out links
 
-- Code repository: [PUBLIC REPO URL]
+- Code repository: https://github.com/shaughandolan/suppliercheck-uk
 - Dashboard and simulator: [PUBLIC DASHBOARD URL, if hosted]
 
 ## Phone number
